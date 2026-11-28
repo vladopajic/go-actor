@@ -37,10 +37,8 @@ var (
 
 // ContextStarted returns a Context representing the started state of an Actor.
 //
-// This function is typically used in testing scenarios to provide a Context
-// that indicates the Actor has begun execution. It can be passed to the
-// Worker.DoWork() function to simulate the active state of an Actor during
-// unit tests or integration tests.
+// The returned Context is shared and permanently non-cancellable. Its Done
+// channel never closes, its Err method always returns nil, and it has no deadline.
 func ContextStarted() Context {
 	return contextStarted
 }

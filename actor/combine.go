@@ -46,12 +46,10 @@ func (b *CombineBuilder) Build() Actor {
 	return a
 }
 
-// WithOptions adds configuration options for the combined Actor.
+// WithOptions sets the configuration options for the combined Actor.
 //
-// This method allows you to specify one or more CombinedOption settings
-// that customize the behavior of the combined Actor. The provided options
-// will be applied to the Actor when it is built, allowing for fine-tuning
-// of its lifecycle management and behavior.
+// Each call replaces the entire previous configuration. Calling WithOptions
+// with no options resets the configuration to its defaults.
 func (b *CombineBuilder) WithOptions(opt ...CombinedOption) *CombineBuilder {
 	b.options = newOptions(opt)
 	return b
