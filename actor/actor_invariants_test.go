@@ -2,31 +2,32 @@ package actor_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 
 	. "github.com/vladopajic/go-actor/actor"
 )
 
-// A stop requested during combined startup must shut down every child.
+// A stop requested from the combined startup callback cancels child startup.
 func Test_Actor_StopDuringStart(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name     string
-		newChild func(onStop func()) Actor
+		newChild func(onStart func(Context), onStop func()) Actor
 	}{
-		{"worker", func(onStop func()) Actor {
-			return New(newWorker(), OptOnStop(onStop))
+		{"worker", func(onStart func(Context), onStop func()) Actor {
+			return New(newWorker(), OptOnStart(onStart), OptOnStop(onStop))
 		}},
-		{"idle", func(onStop func()) Actor {
-			return Idle(OptOnStop(onStop))
+		{"idle", func(onStart func(Context), onStop func()) Actor {
+			return Idle(OptOnStart(onStart), OptOnStop(onStop))
 		}},
-		{"combined", func(onStop func()) Actor {
-			return Combine(New(newWorker())).WithOptions(OptOnStopCombined(onStop)).Build()
+		{"combined", func(onStart func(Context), onStop func()) Actor {
+			return Combine(New(newWorker())).WithOptions(OptOnStartCombined(onStart), OptOnStopCombined(onStop)).Build()
 		}},
-		{"custom", func(onStop func()) Actor {
-			child := Idle(OptOnStop(onStop))
+		{"custom", func(onStart func(Context), onStop func()) Actor {
+			child := Idle(OptOnStart(onStart), OptOnStop(onStop))
 			return delegateActor{start: child.Start, stop: child.Stop}
 		}},
 	}
@@ -36,20 +37,116 @@ func Test_Actor_StopDuringStart(t *testing.T) {
 			t.Parallel()
 
 			childStoppedC, onChildStop := createOnStopOption(t, 1)
-			child := tt.newChild(onChildStop)
+			childStartedC, onChildStart := createOnStartOption(t, 1)
+			child := tt.newChild(onChildStart, onChildStop)
 			t.Cleanup(child.Stop)
 
 			combinedStoppedC, onCombinedStop := createOnStopOption(t, 1)
 			var combined Actor
 			combined = Combine(child).WithOptions(
-				OptOnStartCombined(func(Context) { combined.Stop() }),
+				OptOnStartCombined(func(ctx Context) {
+					combined.Stop()
+					assert.ErrorIs(t, ctx.Err(), ErrStopped)
+				}),
 				OptOnStopCombined(onCombinedStop),
 			).Build()
 
 			combined.Start()
 
-			assert.Len(t, childStoppedC, 1, "startup callback should stop the child")
+			assert.Empty(t, childStartedC, "cancelled startup should not launch the child")
+			assert.Empty(t, childStoppedC, "a child that never started should not receive a stop callback")
 			assert.Len(t, combinedStoppedC, 1, "combined actor should report shutdown exactly once")
 		})
+	}
+}
+
+func Test_Actor_StopWaitsForChildLaunch(t *testing.T) {
+	t.Parallel()
+
+	contextC := make(chan Context, 1)
+	launchEntered := make(chan struct{})
+	releaseLaunch := make(chan struct{})
+	childStopped := make(chan struct{})
+	nextChildStarted := make(chan struct{})
+	child := delegateActor{
+		start: func() {
+			close(launchEntered)
+			<-releaseLaunch
+		},
+		stop: func() { close(childStopped) },
+	}
+	nextChild := delegateActor{start: func() { close(nextChildStarted) }}
+	combined := Combine(child, nextChild).WithOptions(
+		OptOnStartCombined(func(ctx Context) { contextC <- ctx }),
+	).Build()
+
+	startReturned := make(chan struct{})
+	go func() {
+		defer close(startReturned)
+		combined.Start()
+	}()
+	ctx := <-contextC
+	<-launchEntered
+
+	stopReturned := make(chan struct{})
+	go func() {
+		defer close(stopReturned)
+		combined.Stop()
+	}()
+	<-ctx.Done()
+	select {
+	case <-stopReturned:
+		t.Error("Stop returned while the child was still launching")
+	default:
+	}
+
+	close(releaseLaunch)
+	<-stopReturned
+	select {
+	case <-childStopped:
+	default:
+		t.Error("Stop returned before the child stopped")
+	}
+	<-startReturned
+	select {
+	case <-nextChildStarted:
+		t.Error("startup launched another child after cancellation")
+	default:
+	}
+}
+
+func Test_Actor_RestartFromOnStopAfterStoppingChildren(t *testing.T) {
+	t.Parallel()
+
+	started := make(chan Context, 4)
+	children := []Actor{
+		New(newWorker(), OptOnStart(func(ctx Context) { started <- ctx })),
+		New(newWorker(), OptOnStart(func(ctx Context) { started <- ctx })),
+	}
+
+	var combined Actor
+	restart := true
+	combined = Combine(children...).WithOptions(OptOnStopCombined(func() {
+		if restart {
+			restart = false
+			combined.Start()
+		}
+	})).Build()
+	t.Cleanup(combined.Stop)
+
+	combined.Start()
+	<-started
+	<-started
+	combined.Stop()
+
+	// Both children were available for the restart, and the old stop pass
+	// has already returned.
+	for range len(children) {
+		select {
+		case ctx := <-started:
+			assert.NoError(t, ctx.Err(), "old stop pass stopped a restarted child")
+		case <-time.After(time.Second):
+			t.Fatal("child did not restart after the stop pass")
+		}
 	}
 }

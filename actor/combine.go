@@ -1,9 +1,6 @@
 package actor
 
-import (
-	"sync"
-	"sync/atomic"
-)
+import "sync"
 
 // Combine returns a builder that creates a single Actor by combining multiple
 // specified Actors into one.
@@ -12,6 +9,9 @@ import (
 // collective management of their lifecycles. When the Start or Stop methods
 // are called on the combined Actor, the respective method will be invoked on
 // all underlying Actors in the order they were provided.
+// For a nonempty group, Stop during the combined startup callback cancels
+// startup before any child is launched. The combined stop callback runs after
+// the startup callback returns.
 func Combine(actors ...Actor) *CombineBuilder {
 	return &CombineBuilder{
 		actors: actors,
@@ -36,9 +36,8 @@ func (b *CombineBuilder) Build() Actor {
 	}
 
 	a := &combinedActor{
-		actors:   b.actors,
-		options:  b.options.Combined,
-		stopping: &atomic.Bool{},
+		actors:  b.actors,
+		options: b.options.Combined,
 	}
 
 	a.actors = wrapActors(a.actors, a.onActorStopped)
@@ -61,84 +60,112 @@ type combinedActor struct {
 
 	ctx          *context
 	runningCount int
-	running      bool
-	starting     bool
+	startedCount int
 	runningLock  sync.Mutex
-	stopping     *atomic.Bool
+	launchDone   chan struct{}
+	launching    bool
+	stopping     bool
 }
 
 func (a *combinedActor) onActorStopped() {
 	a.runningLock.Lock()
 
-	a.runningCount--
-	noRunningActors := a.runningCount == 0
-
-	wasRunning := a.running
-	a.running = a.runningCount != 0
-
-	a.runningLock.Unlock()
-
-	// Last actor to end should call onStopFunc
-	if noRunningActors && wasRunning && a.options.OnStopFunc != nil {
-		a.options.OnStopFunc()
-	}
-
-	// First actor to stop should stop other actors
-	if a.options.StopTogether && !a.stopping.Load() {
-		// Run stop in goroutine because wrapped actor
-		// should not wait for other actors to stop.
-		//
-		// Also if a.Stop() is called from same goroutine it would
-		// be recursive call without exit condition. Therefore
-		// it is need to call a.Stop() from other goroutine,
-		// regardless of first invariant.
-		go a.Stop()
-	}
-}
-
-func (a *combinedActor) Stop() {
-	a.runningLock.Lock()
-
-	if !a.running || a.stopping.Swap(true) {
+	if a.ctx == nil {
 		a.runningLock.Unlock()
 		return
 	}
 
-	a.ctx.end()
-	starting := a.starting
+	a.runningCount--
+	ctx := a.ctx
+	stopTogether := a.options.StopTogether && (a.launching || a.runningCount > 0) && !a.stopping
+	finished := a.finishIfIdle()
 
 	a.runningLock.Unlock()
 
-	// Start will stop the children once all of them can receive Stop.
-	if starting {
+	if finished {
+		a.onStop()
+	}
+
+	if stopTogether {
+		// Child stop callbacks must return before the child can finish stopping.
+		go a.stop(ctx)
+	}
+}
+
+// finishIfIdle is called with runningLock held.
+func (a *combinedActor) finishIfIdle() bool {
+	if a.launching || a.stopping || a.runningCount != 0 {
+		return false
+	}
+
+	a.ctx.end()
+	a.ctx = nil
+	return true
+}
+
+func (a *combinedActor) onStop() {
+	if fn := a.options.OnStopFunc; fn != nil {
+		fn()
+	}
+}
+
+func (a *combinedActor) Stop() {
+	a.stop(nil)
+}
+
+func (a *combinedActor) stop(expected *context) {
+	a.runningLock.Lock()
+
+	ctx := a.ctx
+	if ctx == nil || (expected != nil && expected != ctx) || a.stopping {
+		a.runningLock.Unlock()
 		return
 	}
 
-	a.stopChildren()
-}
+	ctx.end()
+	launchDone := a.launchDone
+	if launchDone == nil {
+		// The startup callback is still running. Cancellation prevents any child
+		// from starting and allows the callback itself to call Stop.
+		a.runningLock.Unlock()
+		return
+	}
 
-func (a *combinedActor) stopChildren() {
+	a.stopping = true
+	a.runningLock.Unlock()
+
+	<-launchDone
+
+	children := a.actors[:a.startedCount]
 	if a.options.StopParallel {
-		stopAllParallel(a.actors)
+		stopAllParallel(children)
 	} else {
-		stopAll(a.actors)
+		stopAll(children)
+	}
+
+	a.runningLock.Lock()
+	a.stopping = false
+	finished := a.finishIfIdle()
+	a.runningLock.Unlock()
+
+	if finished {
+		a.onStop()
 	}
 }
 
 func (a *combinedActor) Start() {
 	a.runningLock.Lock()
 
-	if a.running {
+	if a.ctx != nil {
 		a.runningLock.Unlock()
 		return
 	}
 
 	ctx := newContext()
 	a.ctx = ctx
-	a.stopping.Store(false)
-	a.running = true
-	a.starting = true
-	a.runningCount += len(a.actors)
+	a.launchDone = nil
+	a.startedCount = 0
+	a.launching = true
 
 	a.runningLock.Unlock()
 
@@ -146,27 +173,29 @@ func (a *combinedActor) Start() {
 		fn(ctx)
 	}
 
-	startAll(a.actors)
-
 	a.runningLock.Lock()
-	// A shutdown callback may already have started another run.
-	if a.ctx != ctx {
+	a.launchDone = make(chan struct{})
+	for _, child := range a.actors {
+		if ctx.Err() != nil {
+			break
+		}
+
+		a.startedCount++
+		a.runningCount++
 		a.runningLock.Unlock()
-		return
+
+		child.Start()
+
+		a.runningLock.Lock()
 	}
 
-	a.starting = false
-	stopRequested := a.running && a.stopping.Load()
+	a.launching = false
+	close(a.launchDone)
+	finished := a.finishIfIdle()
 	a.runningLock.Unlock()
 
-	if stopRequested {
-		a.stopChildren()
-	}
-}
-
-func startAll(actors []Actor) {
-	for _, a := range actors {
-		a.Start()
+	if finished {
+		a.onStop()
 	}
 }
 
