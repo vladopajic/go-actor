@@ -24,7 +24,9 @@ func Test_Actor_StopDuringStart(t *testing.T) {
 			return Idle(OptOnStart(onStart), OptOnStop(onStop))
 		}},
 		{"combined", func(onStart func(Context), onStop func()) Actor {
-			return Combine(New(newWorker())).WithOptions(OptOnStartCombined(onStart), OptOnStopCombined(onStop)).Build()
+			return Combine(New(newWorker())).
+				WithOptions(OptOnStartCombined(onStart), OptOnStopCombined(onStop)).
+				Build()
 		}},
 		{"custom", func(onStart func(Context), onStop func()) Actor {
 			child := Idle(OptOnStart(onStart), OptOnStop(onStop))
@@ -36,28 +38,39 @@ func Test_Actor_StopDuringStart(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			childStoppedC, onChildStop := createOnStopOption(t, 1)
-			childStartedC, onChildStart := createOnStartOption(t, 1)
-			child := tt.newChild(onChildStart, onChildStop)
-			t.Cleanup(child.Stop)
-
-			combinedStoppedC, onCombinedStop := createOnStopOption(t, 1)
-			var combined Actor
-			combined = Combine(child).WithOptions(
-				OptOnStartCombined(func(ctx Context) {
-					combined.Stop()
-					assert.ErrorIs(t, ctx.Err(), ErrStopped)
-				}),
-				OptOnStopCombined(onCombinedStop),
-			).Build()
-
-			combined.Start()
-
-			assert.Empty(t, childStartedC, "cancelled startup should not launch the child")
-			assert.Empty(t, childStoppedC, "a child that never started should not receive a stop callback")
-			assert.Len(t, combinedStoppedC, 1, "combined actor should report shutdown exactly once")
+			testActorStopDuringStart(t, tt.newChild)
 		})
 	}
+}
+
+func testActorStopDuringStart(
+	t *testing.T,
+	newChild func(onStart func(Context), onStop func()) Actor,
+) {
+	t.Helper()
+
+	childStoppedC, onChildStop := createOnStopOption(t, 1)
+	childStartedC, onChildStart := createOnStartOption(t, 1)
+	child := newChild(onChildStart, onChildStop)
+	t.Cleanup(child.Stop)
+
+	combinedStoppedC, onCombinedStop := createOnStopOption(t, 1)
+
+	var combined Actor
+
+	combined = Combine(child).WithOptions(
+		OptOnStartCombined(func(ctx Context) {
+			combined.Stop()
+			assert.ErrorIs(t, ctx.Err(), ErrStopped)
+		}),
+		OptOnStopCombined(onCombinedStop),
+	).Build()
+
+	combined.Start()
+
+	assert.Empty(t, childStartedC, "canceled startup should not launch the child")
+	assert.Empty(t, childStoppedC, "unstarted child should not report shutdown")
+	assert.Len(t, combinedStoppedC, 1, "combined actor should report shutdown once")
 }
 
 func Test_Actor_StopWaitsForChildLaunch(t *testing.T) {
@@ -66,16 +79,16 @@ func Test_Actor_StopWaitsForChildLaunch(t *testing.T) {
 	contextC := make(chan Context, 1)
 	launchEntered := make(chan struct{})
 	releaseLaunch := make(chan struct{})
-	childStopped := make(chan struct{})
-	nextChildStarted := make(chan struct{})
+	childStopped := make(chan struct{}, 1)
+	nextChildStarted := make(chan struct{}, 1)
 	child := delegateActor{
 		start: func() {
 			close(launchEntered)
 			<-releaseLaunch
 		},
-		stop: func() { close(childStopped) },
+		stop: func() { childStopped <- struct{}{} },
 	}
-	nextChild := delegateActor{start: func() { close(nextChildStarted) }}
+	nextChild := delegateActor{start: func() { nextChildStarted <- struct{}{} }}
 	combined := Combine(child, nextChild).WithOptions(
 		OptOnStartCombined(func(ctx Context) { contextC <- ctx }),
 	).Build()
@@ -83,17 +96,23 @@ func Test_Actor_StopWaitsForChildLaunch(t *testing.T) {
 	startReturned := make(chan struct{})
 	go func() {
 		defer close(startReturned)
+
 		combined.Start()
 	}()
+
 	ctx := <-contextC
+
 	<-launchEntered
 
 	stopReturned := make(chan struct{})
 	go func() {
 		defer close(stopReturned)
+
 		combined.Stop()
 	}()
+
 	<-ctx.Done()
+
 	select {
 	case <-stopReturned:
 		t.Error("Stop returned while the child was still launching")
@@ -102,17 +121,12 @@ func Test_Actor_StopWaitsForChildLaunch(t *testing.T) {
 
 	close(releaseLaunch)
 	<-stopReturned
-	select {
-	case <-childStopped:
-	default:
-		t.Error("Stop returned before the child stopped")
-	}
+
+	assert.Len(t, childStopped, 1, "Stop returned before the child stopped")
+
 	<-startReturned
-	select {
-	case <-nextChildStarted:
-		t.Error("startup launched another child after cancellation")
-	default:
-	}
+
+	assert.Empty(t, nextChildStarted, "startup launched another child after cancellation")
 }
 
 func Test_Actor_RestartFromOnStopAfterStoppingChildren(t *testing.T) {
@@ -125,10 +139,12 @@ func Test_Actor_RestartFromOnStopAfterStoppingChildren(t *testing.T) {
 	}
 
 	var combined Actor
+
 	restart := true
 	combined = Combine(children...).WithOptions(OptOnStopCombined(func() {
 		if restart {
 			restart = false
+
 			combined.Start()
 		}
 	})).Build()
@@ -141,7 +157,7 @@ func Test_Actor_RestartFromOnStopAfterStoppingChildren(t *testing.T) {
 
 	// Both children were available for the restart, and the old stop pass
 	// has already returned.
-	for range len(children) {
+	for range children {
 		select {
 		case ctx := <-started:
 			assert.NoError(t, ctx.Err(), "old stop pass stopped a restarted child")

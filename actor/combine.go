@@ -77,7 +77,8 @@ func (a *combinedActor) onActorStopped() {
 
 	a.runningCount--
 	ctx := a.ctx
-	stopTogether := a.options.StopTogether && (a.launching || a.runningCount > 0) && !a.stopping
+	stopTogether := a.options.StopTogether && !a.stopping &&
+		(a.launching || a.runningCount > 0)
 	finished := a.finishIfIdle()
 
 	a.runningLock.Unlock()
@@ -100,6 +101,7 @@ func (a *combinedActor) finishIfIdle() bool {
 
 	a.ctx.end()
 	a.ctx = nil
+
 	return true
 }
 
@@ -123,6 +125,7 @@ func (a *combinedActor) stop(expected *context) {
 	}
 
 	ctx.end()
+
 	launchDone := a.launchDone
 	if launchDone == nil {
 		// The startup callback is still running. Cancellation prevents any child
@@ -174,6 +177,7 @@ func (a *combinedActor) Start() {
 	}
 
 	a.runningLock.Lock()
+
 	a.launchDone = make(chan struct{})
 	for _, child := range a.actors {
 		if ctx.Err() != nil {
