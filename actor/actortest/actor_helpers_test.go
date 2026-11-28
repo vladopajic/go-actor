@@ -36,18 +36,20 @@ func TestStart(t *testing.T) {
 func TestStart_NilActor(t *testing.T) {
 	t.Parallel()
 
-	tb := &tbWrapper{T: t}
+	for _, a := range []actor.Actor{nil, (*actorStub)(nil)} {
+		tb := &tbWrapper{T: t}
 
-	func() {
-		defer func() {
-			assert.IsType(t, fatalCalled{}, recover())
+		func() {
+			defer func() {
+				assert.IsType(t, fatalCalled{}, recover())
+			}()
+
+			actortest.Start(tb, a)
 		}()
 
-		actortest.Start(tb, nil)
-	}()
-
-	assert.True(t, tb.hadFatal)
-	assert.Equal(t, []any{"actor should not be nil"}, tb.fatalArgs)
+		assert.True(t, tb.hadFatal)
+		assert.Equal(t, []any{"actor should not be nil"}, tb.fatalArgs)
+	}
 }
 
 func TestAssertStartStopAtRandom(t *testing.T) {
@@ -56,7 +58,9 @@ func TestAssertStartStopAtRandom(t *testing.T) {
 	actortest.AssertStartStopAtRandom(t, actor.New(newWorker()))
 	actortest.AssertStartStopAtRandom(t, actor.Noop())
 
-	tb := &tbWrapper{T: t}
-	actortest.AssertStartStopAtRandom(tb, nil)
-	assert.True(t, tb.hadError)
+	for _, a := range []actor.Actor{nil, (*actorStub)(nil)} {
+		tb := &tbWrapper{T: t}
+		actortest.AssertStartStopAtRandom(tb, a)
+		assert.True(t, tb.hadError)
+	}
 }

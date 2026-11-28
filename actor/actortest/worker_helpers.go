@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/vladopajic/go-actor/actor"
+	"github.com/vladopajic/go-actor/actor/internal/nilcheck"
 )
 
 // AssertWorkerEndSig test asserts that worker will respond to context.Done() signal.
@@ -18,7 +19,7 @@ func AssertWorkerEndSig(tb testing.TB, w actor.Worker) {
 func AssertWorkerEndSigAfterIterations(tb testing.TB, w actor.Worker, iterations int) {
 	tb.Helper()
 
-	if w == nil {
+	if nilcheck.IsNil(w) {
 		tb.Error("worker should be initialized")
 		return
 	}
