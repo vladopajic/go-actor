@@ -111,6 +111,22 @@ func testCombineOptOnStopOptOnStart(t *testing.T, actorsCount int) {
 	assert.Empty(t, onStartC)
 }
 
+func Test_Combine_IgnoresChildStopBeforeStart(t *testing.T) {
+	t.Parallel()
+
+	child := New(newWorker())
+	stoppedC, onStop := createOnStopOption(t, 1)
+	combined := Combine(child).WithOptions(OptOnStopCombined(onStop)).Build()
+
+	child.Start()
+	child.Stop()
+	assert.Empty(t, stoppedC, "child shutdown should not end an inactive group")
+
+	combined.Start()
+	combined.Stop()
+	assert.Len(t, stoppedC, 1, "the next group run should still shut down normally")
+}
+
 // Test asserts that combined actor will call Stop() only once on
 // combined actors even when Stop() is called concurrently.
 func Test_Combine_StoppingOnce(t *testing.T) {
