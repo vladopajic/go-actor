@@ -116,9 +116,8 @@ func randInt32WithReader(tb testing.TB, randReader io.Reader) int32 {
 
 	b := make([]byte, byteSize)
 
-	_, err := randReader.Read(b)
-	if err != nil {
-		tb.Error("failed to read random bytes")
+	if _, err := io.ReadFull(randReader, b); err != nil {
+		tb.Fatalf("failed to read random bytes: %v", err)
 	}
 
 	result := int32(0)

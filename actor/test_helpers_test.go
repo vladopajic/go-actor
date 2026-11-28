@@ -2,6 +2,9 @@ package actor_test
 
 import (
 	"crypto/rand"
+	"fmt"
+	"io"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -67,8 +70,19 @@ func Test_RandInt32WithReader(t *testing.T) {
 
 	assert.GreaterOrEqual(t, len(v), 1000) // should have at least 1000 unique elements
 
-	// Test expected to fail because bytes could not be read
-	tw := &tWrapper{T: t}
-	RandInt32WithReader(tw, errReader{})
-	assert.True(t, tw.hadError)
+	reader := io.MultiReader(strings.NewReader("\x01\x02"), strings.NewReader("\x03\x04"))
+	assert.Equal(t, int32(0x01020304), RandInt32WithReader(t, reader))
+
+	tb := &fatalTB{T: t}
+	for _, reader := range []io.Reader{errReader{}, strings.NewReader("\x01\x02")} {
+		assert.PanicsWithValue(t, "failed to read random bytes: unexpected EOF", func() {
+			RandInt32WithReader(tb, reader)
+		})
+	}
+}
+
+type fatalTB struct{ *testing.T }
+
+func (tb *fatalTB) Fatalf(format string, args ...any) {
+	panic(fmt.Sprintf(format, args...)) //nolint:forbidigo // Fatalf must not return.
 }
