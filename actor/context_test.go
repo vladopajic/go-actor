@@ -1,6 +1,7 @@
 package actor_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -98,6 +99,7 @@ func assertContextEnded(t *testing.T, ctx Context) {
 	}
 
 	assert.ErrorIs(t, ctx.Err(), ErrStopped)
+	assert.ErrorIs(t, ctx.Err(), context.Canceled)
 }
 
 func assertContextStringer(t *testing.T, ctx Context) {

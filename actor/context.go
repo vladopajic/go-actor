@@ -2,7 +2,7 @@ package actor
 
 import (
 	gocontext "context"
-	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,7 +21,8 @@ import (
 type Context = gocontext.Context
 
 // ErrStopped is the error returned by Context.Err when the Actor is stopped.
-var ErrStopped = errors.New("actor stopped")
+// It wraps [gocontext.Canceled].
+var ErrStopped = fmt.Errorf("actor stopped: %w", gocontext.Canceled)
 
 //nolint:gochecknoglobals // these are singleton values
 var (
