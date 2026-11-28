@@ -93,7 +93,10 @@ func testCombineOptOnStopOptOnStart(t *testing.T, actorsCount int) {
 	actors := createActors(actorsCount)
 
 	a := Combine(actors...).
-		WithOptions(OptOnStartCombined(onStartFn), OptOnStopCombined(onStopFn)).
+		WithOptions(
+			OptOnStartCombined(onStartFn),
+			OptOnStopCombined(onStopFn),
+		).
 		Build()
 
 	a.Start()

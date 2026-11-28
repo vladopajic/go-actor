@@ -1,7 +1,9 @@
 package actor
 
-// OptOnStart adds a function to the Actor that will be executed
+// OptOnStart sets the callback on the Actor that will be executed
 // before the first iteration of the Worker.
+//
+// If multiple [OptOnStart] options are supplied, the last one takes precedence.
 //
 // This allows for any necessary initialization or setup to occur
 // before the Worker begins processing its tasks.
@@ -18,8 +20,10 @@ func OptOnStart(f func(Context)) Option {
 	}
 }
 
-// OptOnStop adds a function to the Actor that will be executed
+// OptOnStop sets the callback on the Actor that will be executed
 // after the last iteration of the Worker.
+//
+// If multiple [OptOnStop] options are supplied, the last one takes precedence.
 //
 // This allows for any necessary cleanup or resource release
 // to occur once the Worker has completed its tasks.
@@ -89,8 +93,10 @@ func OptStopAfterReceivingAll() MailboxOption {
 	}
 }
 
-// OptOnStartCombined registers a function to be executed before
+// OptOnStartCombined sets the callback to be executed before
 // the start of all combined Actors.
+//
+// If multiple [OptOnStartCombined] options are supplied, the last one takes precedence.
 //
 // This option allows you to specify an initialization function
 // that will be called prior to the execution of any combined
@@ -102,8 +108,10 @@ func OptOnStartCombined(f func(Context)) CombinedOption {
 	}
 }
 
-// OptOnStopCombined registers a function to be executed after
+// OptOnStopCombined sets the callback to be executed after
 // all combined Actors have been stopped.
+//
+// If multiple [OptOnStopCombined] options are supplied, the last one takes precedence.
 //
 // This option allows you to specify a cleanup or finalization
 // function that will be called once the stop process for
