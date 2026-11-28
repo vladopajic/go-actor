@@ -76,17 +76,13 @@ func OptAsChan() MailboxOption {
 	}
 }
 
-// OptStopAfterReceivingAll configures the Mailbox to close its
-// ReceiveC channel only after all messages have been received.
+// OptStopAfterReceivingAll makes a queue-based Mailbox deliver pending
+// messages before closing its ReceiveC channel during shutdown.
+// Mailboxes configured with [OptAsChan] ignore this option.
 //
-// By default, when the Mailbox is stopped, it will immediately
-// close the ReceiveC channel, signaling to Actors that no new
-// messages can be received. However, there are scenarios
-// where it is necessary to process all queued messages before
-// stopping the Mailbox. This option ensures that all messages
-// in the queue are handled before the channel is closed,
-// preventing potential data loss and ensuring that all
-// Actors have finished processing.
+// Stop delivers pending messages through unbuffered sends without
+// cancellation. It can block indefinitely if consumers stop reading
+// from ReceiveC.
 func OptStopAfterReceivingAll() MailboxOption {
 	return func(o *options) {
 		o.Mailbox.StopAfterReceivingAll = true
