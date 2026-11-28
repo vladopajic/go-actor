@@ -62,6 +62,7 @@ type combinedActor struct {
 	ctx          *context
 	runningCount int
 	running      bool
+	starting     bool
 	runningLock  sync.Mutex
 	stopping     *atomic.Bool
 }
@@ -104,9 +105,19 @@ func (a *combinedActor) Stop() {
 	}
 
 	a.ctx.end()
+	starting := a.starting
 
 	a.runningLock.Unlock()
 
+	// Start will stop the children once all of them can receive Stop.
+	if starting {
+		return
+	}
+
+	a.stopChildren()
+}
+
+func (a *combinedActor) stopChildren() {
 	if a.options.StopParallel {
 		stopAllParallel(a.actors)
 	} else {
@@ -126,6 +137,7 @@ func (a *combinedActor) Start() {
 	a.ctx = ctx
 	a.stopping.Store(false)
 	a.running = true
+	a.starting = true
 	a.runningCount += len(a.actors)
 
 	a.runningLock.Unlock()
@@ -135,6 +147,21 @@ func (a *combinedActor) Start() {
 	}
 
 	startAll(a.actors)
+
+	a.runningLock.Lock()
+	// A shutdown callback may already have started another run.
+	if a.ctx != ctx {
+		a.runningLock.Unlock()
+		return
+	}
+
+	a.starting = false
+	stopRequested := a.running && a.stopping.Load()
+	a.runningLock.Unlock()
+
+	if stopRequested {
+		a.stopChildren()
+	}
 }
 
 func startAll(actors []Actor) {
