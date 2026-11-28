@@ -4,9 +4,11 @@ import (
 	"testing"
 
 	"github.com/vladopajic/go-actor/actor"
+	"github.com/vladopajic/go-actor/actor/internal/nilcheck"
 )
 
 // AssertWorkerEndSig test asserts that worker will respond to context.Done() signal.
+// It blocks until DoWork returns, even if the worker ignores the ended context.
 func AssertWorkerEndSig(tb testing.TB, w actor.Worker) {
 	tb.Helper()
 
@@ -15,10 +17,12 @@ func AssertWorkerEndSig(tb testing.TB, w actor.Worker) {
 
 // AssertWorkerEndSigAfterIterations test asserts that worker will respond
 // to context.Done() signal after specified iterations count.
+// Each iteration blocks until DoWork returns, even if the worker ignores the
+// ended context. The iteration limit only counts completed calls.
 func AssertWorkerEndSigAfterIterations(tb testing.TB, w actor.Worker, iterations int) {
 	tb.Helper()
 
-	if w == nil {
+	if nilcheck.IsNil(w) {
 		tb.Error("worker should be initialized")
 		return
 	}

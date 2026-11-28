@@ -4,6 +4,8 @@ import (
 	"crypto/rand"
 	"io"
 	"testing"
+
+	"github.com/vladopajic/go-actor/actor/internal/nilcheck"
 )
 
 // TestSuite is test helper function that tests all basic actor functionality.
@@ -36,7 +38,7 @@ func TestSuite(t *testing.T, fact func() Actor) {
 func AssertStartStopAtRandom(tb testing.TB, a Actor) {
 	tb.Helper()
 
-	if a == nil {
+	if nilcheck.IsNil(a) {
 		tb.Error("actor should not be nil")
 		return
 	}
@@ -71,7 +73,7 @@ func AssertWorkerEndSig(tb testing.TB, aw any) {
 func AssertWorkerEndSigAfterIterations(tb testing.TB, aw any, iterations int) {
 	tb.Helper()
 
-	if aw == nil {
+	if nilcheck.IsNil(aw) {
 		tb.Error("actor or worker should not be nil")
 		return
 	}
@@ -87,7 +89,7 @@ func AssertWorkerEndSigAfterIterations(tb testing.TB, aw any, iterations int) {
 		return
 	}
 
-	if w == nil {
+	if nilcheck.IsNil(w) {
 		tb.Error("worker should be initialized")
 		return
 	}
@@ -114,9 +116,8 @@ func randInt32WithReader(tb testing.TB, randReader io.Reader) int32 {
 
 	b := make([]byte, byteSize)
 
-	_, err := randReader.Read(b)
-	if err != nil {
-		tb.Error("failed to read random bytes")
+	if _, err := io.ReadFull(randReader, b); err != nil {
+		tb.Fatalf("failed to read random bytes: %v", err)
 	}
 
 	result := int32(0)

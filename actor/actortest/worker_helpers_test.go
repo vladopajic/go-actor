@@ -9,16 +9,20 @@ import (
 	"github.com/vladopajic/go-actor/actor/actortest"
 )
 
+type workerStub struct{ actor.Worker }
+
 func TestAssertWorkerEndSig(t *testing.T) {
 	t.Parallel()
 
 	actortest.AssertWorkerEndSig(t, newWorker())
 
-	tb := &tbWrapper{T: t}
-	actortest.AssertWorkerEndSig(tb, nil)
-	assert.True(t, tb.hadError)
+	for _, w := range []actor.Worker{nil, (*workerStub)(nil)} {
+		tb := &tbWrapper{T: t}
+		actortest.AssertWorkerEndSig(tb, w)
+		assert.True(t, tb.hadError)
+	}
 
-	tb = &tbWrapper{T: t}
+	tb := &tbWrapper{T: t}
 	actortest.AssertWorkerEndSig(tb, actor.NewWorker(func(actor.Context) actor.WorkerStatus {
 		return actor.WorkerContinue
 	}))

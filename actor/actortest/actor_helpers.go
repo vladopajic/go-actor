@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/vladopajic/go-actor/actor"
+	"github.com/vladopajic/go-actor/actor/internal/nilcheck"
 )
 
 // Start starts actors in the provided order and registers test cleanup that
@@ -15,7 +16,7 @@ func Start(tb testing.TB, actors ...actor.Actor) {
 	tb.Helper()
 
 	for _, a := range actors {
-		if a == nil {
+		if nilcheck.IsNil(a) {
 			tb.Fatal("actor should not be nil")
 		}
 	}
@@ -36,7 +37,7 @@ func Start(tb testing.TB, actors ...actor.Actor) {
 func AssertStartStopAtRandom(tb testing.TB, a actor.Actor) {
 	tb.Helper()
 
-	if a == nil {
+	if nilcheck.IsNil(a) {
 		tb.Error("actor should not be nil")
 		return
 	}
