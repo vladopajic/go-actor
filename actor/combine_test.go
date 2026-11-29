@@ -111,6 +111,36 @@ func testCombineOptOnStopOptOnStart(t *testing.T, actorsCount int) {
 	assert.Empty(t, onStartC)
 }
 
+func Test_Combine_ContextEndsAfterLastChildStops(t *testing.T) {
+	t.Parallel()
+
+	var done <-chan struct{}
+
+	children := createActors(2)
+	combined := Combine(children...).
+		WithOptions(
+			OptOnStartCombined(func(ctx Context) {
+				done = ctx.Done()
+			})).Build()
+	combined.Start()
+
+	children[0].Stop()
+
+	select {
+	case <-done:
+		t.Error("combined context ended while a child was still running")
+	default:
+	}
+
+	children[1].Stop()
+
+	select {
+	case <-done:
+	default:
+		t.Error("combined context is still active after the last child stopped")
+	}
+}
+
 // Test asserts that combined actor will call Stop() only once on
 // combined actors even when Stop() is called concurrently.
 func Test_Combine_StoppingOnce(t *testing.T) {

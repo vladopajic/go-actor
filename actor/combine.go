@@ -70,15 +70,16 @@ func (a *combinedActor) onActorStopped() {
 	a.runningLock.Lock()
 
 	a.runningCount--
-	noRunningActors := a.runningCount == 0
-
-	wasRunning := a.running
+	lastActorStopped := a.running && a.runningCount == 0
 	a.running = a.runningCount != 0
+
+	if lastActorStopped {
+		a.ctx.end()
+	}
 
 	a.runningLock.Unlock()
 
-	// Last actor to end should call onStopFunc
-	if noRunningActors && wasRunning && a.options.OnStopFunc != nil {
+	if lastActorStopped && a.options.OnStopFunc != nil {
 		a.options.OnStopFunc()
 	}
 
