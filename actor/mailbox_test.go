@@ -1,6 +1,8 @@
 package actor_test
 
 import (
+	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -115,6 +117,39 @@ func Test_Mailbox_Invariants(t *testing.T) {
 	AssertMailboxInvariantsAsync(t, func() Mailbox[any] {
 		return NewMailbox[any]()
 	})
+}
+
+func Test_Mailbox_StopBeforeStart(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		opts []MailboxOption
+	}{
+		{name: "queue"},
+		{name: "channel", opts: []MailboxOption{OptAsChan(), OptCapacity(1)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			m := NewMailbox[any](tc.opts...)
+			receiveC := m.ReceiveC()
+			m.Stop()
+
+			select {
+			case _, ok := <-receiveC:
+				assert.False(t, ok, "ReceiveC delivered a message after Stop")
+			default:
+				t.Error("ReceiveC is still open after Stop")
+			}
+
+			assert.ErrorIs(t, m.Send(ContextStarted(), `🌹`), ErrMailboxStopped)
+
+			m.Start()
+			assert.ErrorIs(t, m.Send(ContextStarted(), `🌹`), ErrMailboxStopped)
+			m.Stop()
+		})
+	}
 }
 
 // Test asserts that mailbox will receive (enqueue)
@@ -317,6 +352,61 @@ func Test_Mailbox_AsChan_ReceiveCClosedAfterStopDuringSend(t *testing.T) {
 	case <-time.After(time.Second):
 		assert.Fail(t, "ReceiveC was not closed")
 	}
+}
+
+func Test_Mailbox_AsChan_ReceiveCClosedAfterLastSendCanceled(t *testing.T) {
+	t.Parallel()
+
+	// Both cancellation cases are ready when Send enters the select.
+	// Retry until Go selects the context cancellation case.
+	for range 100 {
+		m := NewMailbox[any](OptAsChan())
+		m.Start()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		err := m.Send(mailboxSendContext{
+			Context: ctx,
+			onDone: func() {
+				// Done is evaluated while Send is counted as in flight.
+				m.Stop()
+				cancel()
+			},
+		}, `🌹`)
+
+		cancel()
+
+		select {
+		case _, ok := <-m.ReceiveC():
+			if ok {
+				t.Fatalf("ReceiveC yielded after Send returned %v, want a closed channel", err)
+			}
+		default:
+			t.Fatalf("ReceiveC is still open after Send returned %v", err)
+		}
+
+		switch {
+		case errors.Is(err, context.Canceled):
+			// The receive channel closed after Send took the context cancellation path.
+			return
+		case errors.Is(err, ErrMailboxStopped):
+			// The stop signal won the select. Retry to exercise context cancellation.
+			continue
+		default:
+			t.Fatalf("Send returned %v, want context.Canceled or ErrMailboxStopped", err)
+		}
+	}
+
+	t.Fatal("Send never returned context cancellation")
+}
+
+type mailboxSendContext struct {
+	context.Context //nolint:containedctx // used for test
+	onDone          func()
+}
+
+func (c mailboxSendContext) Done() <-chan struct{} {
+	c.onDone()
+	return c.Context.Done()
 }
 
 // Test stresses the race where Send() has passed the stopped-state check while
