@@ -114,8 +114,9 @@ func testCombineOptOnStopOptOnStart(t *testing.T, actorsCount int) {
 func Test_Combine_ContextEndsAfterLastChildStops(t *testing.T) {
 	t.Parallel()
 
-	children := createActors(2)
 	var done <-chan struct{}
+
+	children := createActors(2)
 	combined := Combine(children...).
 		WithOptions(
 			OptOnStartCombined(func(ctx Context) {
@@ -124,6 +125,7 @@ func Test_Combine_ContextEndsAfterLastChildStops(t *testing.T) {
 	combined.Start()
 
 	children[0].Stop()
+
 	select {
 	case <-done:
 		t.Error("combined context ended while a child was still running")
@@ -131,6 +133,7 @@ func Test_Combine_ContextEndsAfterLastChildStops(t *testing.T) {
 	}
 
 	children[1].Stop()
+
 	select {
 	case <-done:
 	default:

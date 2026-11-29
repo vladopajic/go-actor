@@ -72,6 +72,7 @@ func (a *combinedActor) onActorStopped() {
 	a.runningCount--
 	lastActorStopped := a.running && a.runningCount == 0
 	a.running = a.runningCount != 0
+
 	if lastActorStopped {
 		a.ctx.end()
 	}
