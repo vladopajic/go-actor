@@ -102,8 +102,8 @@ func NewMailboxes[T any](count int, opt ...MailboxOption) []Mailbox[T] {
 // Attempting to send a message before starting can block the caller. If a message is sent
 // after the mailbox has been stopped,ErrMailboxStopped will be returned.
 //
-// A Mailbox can be started and stopped only once. Restarting a stopped mailbox
-// has no effect.
+// A Mailbox can be started and stopped only once. Stop can be called before
+// Start. Calling Start on a stopped mailbox has no effect.
 //
 // Throughout the entire lifecycle of the Mailbox, the reference to ReceiveC remains
 // unchanged. Once the mailbox is stopped, this channel will be closed, signaling that
@@ -154,7 +154,7 @@ func (m *mailboxChan[T]) Start() {
 }
 
 func (m *mailboxChan[T]) Stop() {
-	if m.state.CompareAndSwap(mbxStateRunning, mbxStateStopped) {
+	if m.state.Swap(mbxStateStopped) != mbxStateStopped {
 		close(m.stopSigC)
 		m.closeReceiveC()
 	}
@@ -201,8 +201,11 @@ func newMailbox[T any](options optionsMailbox) *mailbox[T] {
 		receiveC = make(chan T, mbxChanBufferCap)
 	)
 
+	worker := newMailboxWorker(sendC, receiveC, options)
+
 	return &mailbox[T]{
-		actor:    New(newMailboxWorker(sendC, receiveC, options)),
+		actor:    New(worker),
+		worker:   worker,
 		sendC:    sendC,
 		receiveC: receiveC,
 		stopSigC: make(chan struct{}),
@@ -212,22 +215,41 @@ func newMailbox[T any](options optionsMailbox) *mailbox[T] {
 
 type mailbox[T any] struct {
 	actor    Actor
+	worker   *mailboxWorker[T]
 	sendC    chan T
 	receiveC <-chan T
 	stopSigC chan struct{}
 	state    *atomic.Int32
+
+	// startLock serializes actor startup with the stop transition so Stop
+	// can observe Running only after Start has launched the actor.
+	startLock sync.Mutex
 }
 
 func (m *mailbox[T]) Start() {
+	m.startLock.Lock()
+	defer m.startLock.Unlock()
+
 	if m.state.CompareAndSwap(mbxStateNotStarted, mbxStateRunning) {
 		m.actor.Start()
 	}
 }
 
 func (m *mailbox[T]) Stop() {
-	if m.state.CompareAndSwap(mbxStateRunning, mbxStateStopped) {
-		close(m.stopSigC)
+	m.startLock.Lock()
+	previous := m.state.Swap(mbxStateStopped)
+	m.startLock.Unlock()
+
+	if previous == mbxStateStopped {
+		return
+	}
+
+	close(m.stopSigC)
+
+	if previous == mbxStateRunning {
 		m.actor.Stop()
+	} else {
+		m.worker.OnStop()
 	}
 }
 
